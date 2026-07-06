@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SOS 計算 - Excel風 + 均衡価格</title>
+<style>
+  :root{
+    --border:#d0d7de;
+    --head:#f3f6f9;
+    --accent:#1a73e8;
+    --bg:#ffffff;
+  }
+  *{box-sizing:border-box}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Hiragino Kaku Gothic ProN","メイリオ",sans-serif;
+    margin:0;padding:20px;background:#f7f8fa;color:#202124;
+  }
+  h2{margin:0 0 16px;font-size:20px;font-weight:600}
+  .card{
+    max-width:640px;margin:0 auto;background:var(--bg);
+    border:1px solid var(--border);border-radius:8px;padding:16px;
+    box-shadow:0 1px 3px rgba(0,0,0,0.08);
+  }
+  table.input-table{width:100%;border-collapse:collapse}
+  table.input-table td{padding:8px 6px;border:1px solid var(--border)}
+  table.input-table td:first-child{background:var(--head);width:80px;text-align:center;font-weight:600}
+  input{width:100%;border:none;outline:none;font-size:16px;padding:4px}
+  input:focus{background:#e8f0fe}
+  button{
+    width:100%;margin-top:14px;padding:12px;background:var(--accent);
+    color:#fff;border:none;border-radius:6px;font-size:16px;font-weight:600;cursor:pointer;
+  }
+  button:active{opacity:0.85}
+  #result{margin-top:20px;overflow-x:auto}
+  #result table{width:100%;border-collapse:collapse;min-width:320px}
+  #result th,#result td{border:1px solid var(--border);padding:8px 10px;font-size:15px}
+  #result th{background:var(--head);position:sticky;top:0}
+  #result td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+  .final{background:#e8f0fe;font-weight:700}
+  canvas{width:100%;height:320px;border:1px solid var(--border);border-radius:6px;margin-top:16px;background:#fff}
+  .eq-box{margin-top:16px;padding:12px;background:#f8f9fa;border:1px solid var(--border);border-radius:6px}
+  .eq-box b{color:var(--accent)}
+  @media (max-width:480px){
+    body{padding:12px}.card{padding:12px}h2{font-size:18px}
+    #result th,#result td{padding:6px 8px;font-size:14px}
+    canvas{height:260px}
+  }
+</style>
+</head>
+<body>
+<div class="card">
+  <h2>SOS 計算 + 均衡価格 x*</h2>
+  <table class="input-table">
+    <tr><td>B</td><td><input id="B" type="number" step="any" inputmode="decimal"></td></tr>
+    <tr><td>S</td><td><input id="S" type="number" step="any" inputmode="decimal"></td></tr>
+    <tr><td>T1</td><td><input id="T1" type="number" step="any" inputmode="decimal"></td></tr>
+    <tr><td>T2</td><td><input id="T2" type="number" step="any" inputmode="decimal"></td></tr>
+  </table>
+  <button onclick="calc()">計算</button>
+  <div id="result"></div>
+  <canvas id="chart"></canvas>
+</div>
+
+<script>
+function fmt(n, d=4){
+  if(!isFinite(n)) return "-";
+  return Number(n.toFixed(d));
+}
+
+function calc(){
+  const B=parseFloat(document.getElementById("B").value);
+  const S=parseFloat(document.getElementById("S").value);
+  const T1=parseFloat(document.getElementById("T1").value);
+  const T2=parseFloat(document.getElementById("T2").value);
+  
+  if([B,S,T1,T2].some(v=>isNaN(v))){
+    document.getElementById("result").innerHTML="<p style='color:#d93025'>数値をすべて入力してください</p>";
+    return;
+  }
+  if(T1<=0 || T2<=0){
+    document.getElementById("result").innerHTML="<p style='color:#d93025'>T1, T2は0より大きい値を入れてください</p>";
+    return;
+  }
+
+  // 元の計算
+  const T3=Math.log(T2/T1);
+  const T4=Math.log(T1/T2);
+  const S1=S*(1+T3);
+  const S2=S*(1+T4);
+  const O1=(B-S)/T1;
+  const O2=(B-S)/T2;
+  const O3=(S1-S2)/T2;
+  const O4=(S1-S2)/T1;
+  const P1=(O3-0.05*S2*0.95)/(S1-S2*0.95);
+  const P2=(O4-0.05*S2*0.95)/(S1-S2*0.95);
+  const LOG=Math.log(P1/P2);
+
+  // 連立方程式: y = -(O1/O3)*x + O1, y = -(O4/O2)*x + O4
+  const a1 = -O1/O3;
+  const b1 = O1;
+  const a2 = -O4/O2;
+  const b2 = O4;
+
+  // 切片を計算: (0,b) と (x切片,0)  x切片 = -b/a = b*O3/O1
+  const x1 = Math.abs(O1) < 1e-12 ? null : b1 * O3 / O1; // y1のx切片
+  const x2 = Math.abs(O4) < 1e-12 ? null : b2 * O2 / O4; // y2のx切片
+
+  // 均衡価格 x*: a1*x + b1 = a2*x + b2
+  let xEq = null, yEq = null, err = null;
+  if(Math.abs(O3) < 1e-12 || Math.abs(O2) < 1e-12){
+    err = "O2またはO3が0のため傾きを計算できません";
+  } else if(Math.abs(a1-a2) < 1e-12){
+    err = "傾きが同じため均衡点が存在しません";
+  } else {
+    xEq = (b2 - b1)/(a1 - a2);
+    yEq = a1*xEq + b1;
+  }
+
+  document.getElementById("result").innerHTML=`
+  <table>
+    <tr><th>項目</th><th>値</th></tr>
+    <tr><td>T3 = log(T2/T1)</td><td>${fmt(T3)}</td></tr>
+    <tr><td>T4 = log(T1/T2)</td><td>${fmt(T4)}</td></tr>
+    <tr><td>S1</td><td>${fmt(S1)}</td></tr>
+    <tr><td>S2</td><td>${fmt(S2)}</td></tr>
+    <tr><td>O1</td><td>${fmt(O1)}</td></tr>
+    <tr><td>O2</td><td>${fmt(O2)}</td></tr>
+    <tr><td>O3</td><td>${fmt(O3)}</td></tr>
+    <tr><td>O4</td><td>${fmt(O4)}</td></tr>
+    <tr><td>P1</td><td>${fmt(P1)}</td></tr>
+    <tr><td>P2</td><td>${fmt(P2)}</td></tr>
+    <tr class="final"><td>log(P1/P2)</td><td>${fmt(LOG)}</td></tr>
+  </table>
+  <div class="eq-box">
+    <b>連立方程式</b><br>
+    y1: (0, ${fmt(b1,4)}) → (${fmt(x1,4)}, 0)<br>
+    y2: (0, ${fmt(b2,4)}) → (${fmt(x2,4)}, 0)<br>
+    ${err ? `<span style="color:#d93025">${err}</span>` : 
+      `<b>均衡価格 x* = ${fmt(xEq,4)}</b>　均衡数量 y* = ${fmt(yEq,4)}`}
+  </div>`;
+
+  drawChart(b1,x1,b2,x2,xEq,yEq);
+}
+
+function drawChart(b1,x1,b2,x2,xEq,yEq){
+  const cvs = document.getElementById("chart");
+  const ctx = cvs.getContext("2d");
+  const w = cvs.clientWidth, h = cvs.clientHeight;
+  cvs.width = w * devicePixelRatio;
+  cvs.height = h * devicePixelRatio;
+  ctx.scale(devicePixelRatio, devicePixelRatio);
+  ctx.clearRect(0,0,w,h);
+
+  const margin = 40;
+  // 表示範囲を切片基準で自動調整
+  const xs = [x1,x2,xEq].filter(v=>isFinite(v) && v>0);
+  const ys = [b1,b2,yEq].filter(v=>isFinite(v) && v>0);
+  let xMax = xs.length ? Math.max(...xs)*1.2 : 10;
+  let yMax = ys.length ? Math.max(...ys)*1.2 : 10;
+  if(xMax<1) xMax=1; if(yMax<1) yMax=1;
+
+  const xScale = (x)=> margin + x/xMax*(w-2*margin);
+  const yScale = (y)=> h-margin - y/yMax*(h-2*margin);
+
+  // 軸
+  ctx.strokeStyle="#ddd"; ctx.lineWidth=1;
+  ctx.beginPath();
+  ctx.moveTo(margin, yScale(0)); ctx.lineTo(w-margin, yScale(0)); // x軸
+  ctx.moveTo(xScale(0), margin); ctx.lineTo(xScale(0), h-margin); // y軸
+  ctx.stroke();
+
+  ctx.fillStyle="#666"; ctx.font="12px sans-serif";
+  ctx.fillText("x", w-margin+5, yScale(0)+4);
+  ctx.fillText("y", xScale(0)+8, margin-5);
+
+  // 切片で線を描画: (0,b) → (x切片,0)
+  function interceptLine(b,xInt,color,label){
+    if(!isFinite(b) || !isFinite(xInt)) return;
+    ctx.strokeStyle=color; ctx.lineWidth=2;
+    ctx.beginPath();
+    ctx.moveTo(xScale(0), yScale(b));
+    ctx.lineTo(xScale(xInt), yScale(0));
+    ctx.stroke();
+    ctx.fillStyle=color; 
+    ctx.fillText(label, xScale(xInt)-10, yScale(0)-5);
+  }
+  interceptLine(b1,x1,"#1a73e8","y1");
+  interceptLine(b2,x2,"#d93025","y2");
+
+  // 均衡点
+  if(isFinite(xEq) && isFinite(yEq) && xEq>=0 && yEq>=0){
+    ctx.fillStyle="#34a853";
+    ctx.beginPath();
+    ctx.arc(xScale(xEq), yScale(yEq), 5, 0, Math.PI*2);
+    ctx.fill();
+    ctx.fillStyle="#202124";
+    ctx.fillText(`均衡(${fmt(xEq,2)}, ${fmt(yEq,2)})`, xScale(xEq)+8, yScale(yEq)-8);
+    // 点線
+    ctx.strokeStyle="#34a853"; ctx.setLineDash([4,4]);
+    ctx.beginPath();
+    ctx.moveTo(xScale(xEq), yScale(0)); ctx.lineTo(xScale(xEq), yScale(yEq));
+    ctx.moveTo(xScale(0), yScale(yEq)); ctx.lineTo(xScale(xEq), yScale(yEq));
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+}
+</script>
+</body>
+</html>
